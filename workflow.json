@@ -1,0 +1,257 @@
+{
+  "name": "EoB Feedback Classifier",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyHour"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "from:YOUR_APP_SENDER_EMAIL subject:\"English on Board feedback\""
+        },
+        "options": {}
+      },
+      "id": "883d30b6-173f-43c5-ac39-5aea1232e1b4",
+      "name": "Nuevo feedback en Gmail",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(item => {\n  const t = (item.json.text || '').replace(/\\r/g, '');\n  const get = (re) => { const m = t.match(re); return m ? m[1].trim() : ''; };\n  const rating = get(/\\((\\d)\\/5\\)/);\n  let comment = '';\n  const m = t.match(/Where:.*\\n([\\s\\S]*?)\\nRank:/);\n  if (m) comment = m[1].trim();\n  if (comment === '(no comment)') comment = '';\n  return { json: {\n    fecha: item.json.date || new Date().toISOString(),\n    puntaje: rating ? Number(rating) : '',\n    donde: get(/Where:\\s*(.+)/),\n    comentario: comment,\n    publicable: get(/May be published on chartroomlab\\.com:\\s*(.+)/),\n    dispositivo: get(/Device:\\s*(.+)/)\n  } };\n});"
+      },
+      "id": "c1949dc3-1559-4e91-b013-f8abe85a0fb6",
+      "name": "Leer feedback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Clasificá este feedback de una app para aprender inglés marítimo. Respondé SOLO con un JSON válido, sin texto antes ni después, con estas claves:\n- \"tipo\": uno de \"Error\", \"Duda de contenido\", \"Sugerencia\", \"Elogio\", \"Sin comentario\"\n- \"prioridad\": \"Alta\" si es un error que impide usar la app, \"Media\" si es un error menor o una duda de contenido, \"Baja\" en cualquier otro caso\n- \"resumen\": una frase corta en español\n\nPuntaje: {{ $json.puntaje }}/5\nDónde: {{ $json.donde }}\nComentario: {{ $json.comentario || '(sin comentario)' }}"
+      },
+      "id": "defa0836-c6d9-4966-a3a7-bdf376d36075",
+      "name": "Clasificar con IA",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.5,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const parsed = $('Leer feedback').all();\nreturn $input.all().map((item, i) => {\n  let ai = {};\n  try { ai = JSON.parse(String(item.json.text || '').replace(/```json|```/g, '').trim()); }\n  catch (e) { ai = { tipo: 'Revisar', prioridad: '', resumen: String(item.json.text || '') }; }\n  const p = parsed[i].json;\n  return { json: {\n    'Fecha': p.fecha, 'Puntaje': p.puntaje, 'Dónde': p.donde,\n    'Tipo': ai.tipo, 'Prioridad': ai.prioridad, 'Resumen': ai.resumen,\n    'Comentario': p.comentario, 'Publicable': p.publicable, 'Dispositivo': p.dispositivo\n  } };\n});"
+      },
+      "id": "3aedb847-6223-4b35-9d84-2c7fb662eca0",
+      "name": "Armar fila",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Hoja 1"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "5291c665-9808-47d4-abf0-aeaac190a42f",
+      "name": "Guardar en planilla",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1040,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json['Tipo'] }}",
+              "rightValue": "Error",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "5840cd09-4e4a-4fcf-8d7c-1cf6c2584f5d",
+      "name": "¿Es un error?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1280,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "YOUR_NOTIFICATION_EMAIL",
+        "subject": "=Error reportado en English on Board: {{ $json['Dónde'] }}",
+        "emailType": "text",
+        "message": "=Nuevo error reportado.\n\nDónde: {{ $json['Dónde'] }}\nPuntaje: {{ $json['Puntaje'] }}/5\nResumen: {{ $json['Resumen'] }}\nComentario: {{ $json['Comentario'] }}\nDispositivo: {{ $json['Dispositivo'] }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "523a2cff-dbd6-47eb-a145-2afeab7c43ab",
+      "name": "Avisarme por mail",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1520,
+        -96
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "claude-haiku-5-5",
+          "mode": "list",
+          "cachedResultName": "Claude Haiku 5.5"
+        },
+        "options": {}
+      },
+      "id": "827a79a3-b6c6-4de7-a6dd-e2cb0ffa3e59",
+      "name": "Anthropic Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.6,
+      "position": [
+        416,
+        208
+      ]
+    }
+  ],
+  "connections": {
+    "Nuevo feedback en Gmail": {
+      "main": [
+        [
+          {
+            "node": "Leer feedback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer feedback": {
+      "main": [
+        [
+          {
+            "node": "Clasificar con IA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clasificar con IA": {
+      "main": [
+        [
+          {
+            "node": "Armar fila",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Armar fila": {
+      "main": [
+        [
+          {
+            "node": "Guardar en planilla",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guardar en planilla": {
+      "main": [
+        [
+          {
+            "node": "¿Es un error?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Es un error?": {
+      "main": [
+        [
+          {
+            "node": "Avisarme por mail",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Anthropic Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Clasificar con IA",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
